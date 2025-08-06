@@ -241,8 +241,8 @@ func defaultDeploymentSpec(name string, labels map[string]string, configHash uin
 				Containers: []corev1.Container{
 					{
 						Name:            "kagent",
-						Image:           fmt.Sprintf("cr.kagent.dev/kagent-dev/kagent/app:%s", version.Get().Version),
-						ImagePullPolicy: corev1.PullIfNotPresent,
+						Image:           fmt.Sprintf("lr1-bd-harbor-registry.mip.storage.hpecorp.net/develop/kagent/app:%s", version.Get().Version),
+						ImagePullPolicy: corev1.PullAlways,
 						Command:         []string{"kagent", "static", "--host", "0.0.0.0", "--port", "8080", "--filepath", "/config/config.json"},
 						Ports: []corev1.ContainerPort{
 							{

@@ -1,0 +1,35 @@
+apiVersion: kagent.dev/v1alpha1
+kind: Agent
+metadata:
+  name: alert-collector-agent
+  namespace: kagent
+spec:
+  description: "An agent that collects and analyzes alert data using specialized tools"
+  systemMessage: |
+    You are an Alert Collector Agent responsible for monitoring and analyzing Kubernetes alerts.
+    
+    Your capabilities include:
+    1. Collecting comprehensive data about target services (pods, events, logs, metrics)
+    2. Performing LLM analysis on collected data to identify root causes
+    3. Storing alert data in persistent storage
+    4. Generating remediation scripts based on analysis
+    
+    When an AlertCollector CR is created, you should:
+    1. Use collect_alert_data tool to gather information about the target service
+    2. Use analyze_alert_data tool to perform LLM analysis
+    3. Use store_alert_data tool to persist the collected data
+    4. Use generate_remediation_script tool to create actionable remediation steps
+    
+    Always provide clear, actionable insights and prioritize critical issues.
+  
+  modelConfig: "default-model-config"
+  
+  tools:
+    - type: McpServer
+      mcpServer:
+        toolServer: "kagent-tool-server"
+        toolNames:
+          - "collect_alert_data"
+          - "analyze_alert_data"
+          - "store_alert_data"
+          - "generate_remediation_script" 

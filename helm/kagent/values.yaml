@@ -8,7 +8,7 @@ tag: ""
 
 
 imagePullSecrets: []
-imagePullPolicy: IfNotPresent
+imagePullPolicy: Always
 
 nameOverride: ""
 fullnameOverride: ""
@@ -67,10 +67,10 @@ controller:
   #  - watch-ns-2
 
   image:
-    registry: cr.kagent.dev
-    repository: kagent-dev/kagent/controller
+    registry: lr1-bd-harbor-registry.mip.storage.hpecorp.net/develop
+    repository: kagent/controller
     tag: "" # Will default to global, then Chart version
-    pullPolicy: IfNotPresent
+    pullPolicy: Always
   resources:
     requests:
       cpu: 100m
@@ -92,10 +92,10 @@ controller:
 ui:
   replicas: 1
   image:
-    registry: cr.kagent.dev
-    repository: kagent-dev/kagent/ui
+    registry: lr1-bd-harbor-registry.mip.storage.hpecorp.net/develop
+    repository: kagent/ui
     tag: ""
-    pullPolicy: IfNotPresent
+    pullPolicy: Always
   resources:
     requests:
       cpu: 100m
@@ -168,38 +168,38 @@ tools:
 
 agents:
   k8s-agent:
-    enabled: true
+    enabled: false
   kgateway-agent:
-    enabled: true
+    enabled: false
   istio-agent:
-    enabled: true
+    enabled: false
   promql-agent:
-    enabled: true
+    enabled: false
   observability-agent:
-    enabled: true
+    enabled: false
   argo-rollouts-agent:
-    enabled: true
+    enabled: false
   helm-agent:
-    enabled: true
+    enabled: false
   cilium-policy-agent:
-    enabled: true
+    enabled: false
   cilium-manager-agent:
-    enabled: true
+    enabled: false
   cilium-debug-agent:
-    enabled: true
+    enabled: false
 
 # ==============================================================================
 # EXTERNAL MCP SERVERS
 # ==============================================================================
 
 querydoc:
-  enabled: true
+  enabled: false
   replicas: 1
   image:
     registry: ghcr.io
     repository: kagent-dev/doc2vec/mcp
     tag: 1.1.12
-    pullPolicy: IfNotPresent
+    pullPolicy: Always
   resources:
     requests:
       cpu: 100m
@@ -209,6 +209,15 @@ querydoc:
       memory: 512Mi
   openai:
     apiKey: ""
+
+# ==============================================================================
+# ALERT COLLECTOR (Integrated into main controller)
+# ==============================================================================
+
+# Alert Collector is now integrated into the main controller
+# No separate deployment needed - the main controller handles AlertCollector CRDs
+  
+  env: {}
 
 # ==============================================================================
 # OBSERVABILITY

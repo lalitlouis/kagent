@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"sync"
+	"time"
 
 	"github.com/hashicorp/go-multierror"
 	appsv1 "k8s.io/api/apps/v1"
@@ -28,6 +29,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 var (
@@ -40,6 +44,7 @@ type KagentReconciler interface {
 	ReconcileKagentApiKeySecret(ctx context.Context, req ctrl.Request) error
 	ReconcileKagentToolServer(ctx context.Context, req ctrl.Request) error
 	ReconcileKagentMemory(ctx context.Context, req ctrl.Request) error
+	ReconcileKagentAlertCollector(ctx context.Context, req ctrl.Request) error
 }
 
 type kagentReconciler struct {
@@ -744,4 +749,369 @@ func convertTool(tool *database.Tool) (*v1alpha1.MCPTool, error) {
 		Name:        tool.ID,
 		Description: tool.Description,
 	}, nil
+}
+
+func (a *kagentReconciler) ReconcileKagentAlertCollector(ctx context.Context, req ctrl.Request) error {
+	alertCollector := &v1alpha1.AlertCollector{}
+	if err := a.kube.Get(ctx, req.NamespacedName, alertCollector); err != nil {
+		if k8s_errors.IsNotFound(err) {
+			return a.handleAlertCollectorDeletion(req)
+		}
+
+		return fmt.Errorf("failed to get alertcollector %s/%s: %w", req.Namespace, req.Name, err)
+	}
+
+	return a.handleExistingAlertCollector(ctx, alertCollector, req)
+}
+
+func (a *kagentReconciler) handleAlertCollectorDeletion(req ctrl.Request) error {
+	// TODO: implement alert collector deletion cleanup
+	reconcileLog.Info("alert collector deleted", "namespace", req.Namespace, "name", req.Name)
+	return nil
+}
+
+func (a *kagentReconciler) handleExistingAlertCollector(ctx context.Context, alertCollector *v1alpha1.AlertCollector, req ctrl.Request) error {
+	// Update observed generation
+	alertCollector.Status.ObservedGeneration = alertCollector.Generation
+
+	// Set initial phase if not set
+	if alertCollector.Status.Phase == "" {
+		alertCollector.Status.Phase = "Pending"
+	}
+
+	// Reconcile the alert collector
+	err := a.reconcileAlertCollector(ctx, alertCollector)
+
+	// Update status
+	return a.reconcileAlertCollectorStatus(ctx, alertCollector, err)
+}
+
+func (a *kagentReconciler) reconcileAlertCollector(ctx context.Context, alertCollector *v1alpha1.AlertCollector) error {
+	// Set phase to Collecting
+	alertCollector.Status.Phase = "Collecting"
+
+	// Create PVC if needed
+	if err := a.ensurePVC(ctx, alertCollector); err != nil {
+		return fmt.Errorf("failed to ensure PVC: %w", err)
+	}
+
+	// Collect alert data using the tools framework
+	if err := a.collectAlertData(ctx, alertCollector); err != nil {
+		reconcileLog.Error(err, "failed to collect alert data", "alertcollector", alertCollector.Name)
+		alertCollector.Status.Phase = "Failed"
+		return err
+	}
+
+	// Analyze the collected data
+	if err := a.analyzeAlertData(ctx, alertCollector); err != nil {
+		reconcileLog.Error(err, "failed to analyze alert data", "alertcollector", alertCollector.Name)
+		alertCollector.Status.Phase = "Failed"
+		return err
+	}
+
+	// Set phase to Completed
+	alertCollector.Status.Phase = "Completed"
+	alertCollector.Status.CollectionCount++
+
+	// Add a condition to indicate the AlertCollector is ready for tool processing
+	alertCollector.Status.Conditions = append(alertCollector.Status.Conditions, metav1.Condition{
+		Type:               "Ready",
+		Status:             metav1.ConditionTrue,
+		Reason:             "AlertCollectorReconciled",
+		Message:            "AlertCollector processing completed successfully",
+		LastTransitionTime: metav1.Now(),
+	})
+
+	return nil
+}
+
+func (a *kagentReconciler) ensurePVC(ctx context.Context, alertCollector *v1alpha1.AlertCollector) error {
+	// Create PVC for storing alert data
+	pvcName := fmt.Sprintf("alert-collector-%s", alertCollector.Name)
+
+	// Check if PVC already exists
+	pvc := &corev1.PersistentVolumeClaim{}
+	err := a.kube.Get(ctx, types.NamespacedName{
+		Namespace: alertCollector.Namespace,
+		Name:      pvcName,
+	}, pvc)
+
+	if err == nil {
+		// PVC already exists
+		return nil
+	}
+
+	if !k8s_errors.IsNotFound(err) {
+		return fmt.Errorf("failed to check PVC: %w", err)
+	}
+
+	// Create new PVC
+	storageSize := alertCollector.Spec.StorageConfig.StorageSize
+	if storageSize == "" {
+		storageSize = "1Gi"
+	}
+
+	storageClass := alertCollector.Spec.StorageConfig.StorageClass
+
+	pvc = &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      pvcName,
+			Namespace: alertCollector.Namespace,
+			OwnerReferences: []metav1.OwnerReference{
+				{
+					APIVersion: alertCollector.APIVersion,
+					Kind:       alertCollector.Kind,
+					Name:       alertCollector.Name,
+					UID:        alertCollector.UID,
+				},
+			},
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{
+				corev1.ReadWriteOnce,
+			},
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceStorage: resource.MustParse(storageSize),
+				},
+			},
+		},
+	}
+
+	// Only set StorageClassName if it's explicitly specified
+	if storageClass != "" {
+		pvc.Spec.StorageClassName = &storageClass
+	}
+
+	if err := a.kube.Create(ctx, pvc); err != nil {
+		return fmt.Errorf("failed to create PVC: %w", err)
+	}
+
+	reconcileLog.Info("created PVC for alert collector",
+		"pvc", pvcName,
+		"alertcollector", alertCollector.Name)
+
+	return nil
+}
+
+func (a *kagentReconciler) collectAlertData(ctx context.Context, alertCollector *v1alpha1.AlertCollector) error {
+	reconcileLog.Info("collecting alert data",
+		"alertcollector", alertCollector.Name,
+		"targetService", alertCollector.Spec.TargetService,
+		"targetNamespace", alertCollector.Spec.TargetNamespace)
+
+	// Find the kagent-tool-server
+	toolServer := &v1alpha1.ToolServer{}
+	err := a.kube.Get(ctx, types.NamespacedName{
+		Namespace: "kagent",
+		Name:      "kagent-tool-server",
+	}, toolServer)
+	if err != nil {
+		return fmt.Errorf("failed to get tool server: %w", err)
+	}
+
+	// Prepare the data collection parameters
+	params := map[string]interface{}{
+		"targetService": alertCollector.Spec.TargetService,
+		"namespace":     alertCollector.Spec.TargetNamespace,
+		"collectPods":   "true",
+		"collectEvents": "true",
+		"collectLogs":   "true",
+		"maxLogLines":   "100",
+	}
+
+	// Call the collect_alert_data tool
+	collectedData, err := a.callTool(ctx, "collect_alert_data", params)
+	if err != nil {
+		return fmt.Errorf("failed to collect alert data: %w", err)
+	}
+
+	// Store the collected data in the PVC using the new tool
+	pvcName := fmt.Sprintf("alert-collector-%s", alertCollector.Name)
+	storeParams := map[string]interface{}{
+		"data":      collectedData,
+		"pvcName":   pvcName,
+		"namespace": alertCollector.Namespace,
+		"filename":  "collected_data.json",
+	}
+
+	_, err = a.callTool(ctx, "store_data_to_pvc", storeParams)
+	if err != nil {
+		return fmt.Errorf("failed to store collected data: %w", err)
+	}
+
+	reconcileLog.Info("successfully collected and stored alert data",
+		"alertcollector", alertCollector.Name,
+		"dataSize", len(collectedData))
+
+	return nil
+}
+
+func (a *kagentReconciler) analyzeAlertData(ctx context.Context, alertCollector *v1alpha1.AlertCollector) error {
+	reconcileLog.Info("analyzing alert data",
+		"alertcollector", alertCollector.Name,
+		"targetService", alertCollector.Spec.TargetService)
+
+	// Find the kagent-tool-server
+	toolServer := &v1alpha1.ToolServer{}
+	err := a.kube.Get(ctx, types.NamespacedName{
+		Namespace: "kagent",
+		Name:      "kagent-tool-server",
+	}, toolServer)
+	if err != nil {
+		return fmt.Errorf("failed to get tool server: %w", err)
+	}
+
+	// Prepare the analysis parameters with file references instead of data
+	pvcName := fmt.Sprintf("alert-collector-%s", alertCollector.Name)
+	params := map[string]interface{}{
+		"pvcName":        pvcName,
+		"namespace":      alertCollector.Namespace,
+		"dataFilename":   "collected_data.json",
+		"promptTemplate": alertCollector.Spec.AnalysisConfig.PromptTemplate,
+	}
+
+	// Call the analyze_alert_data tool with file references
+	analysisResult, err := a.callTool(ctx, "analyze_alert_data", params)
+	if err != nil {
+		return fmt.Errorf("failed to analyze alert data: %w", err)
+	}
+
+	// Store the analysis result in the PVC using the new tool
+	storeParams := map[string]interface{}{
+		"data":      analysisResult,
+		"pvcName":   pvcName,
+		"namespace": alertCollector.Namespace,
+		"filename":  "analysis_result.json",
+	}
+
+	_, err = a.callTool(ctx, "store_data_to_pvc", storeParams)
+	if err != nil {
+		return fmt.Errorf("failed to store analysis result: %w", err)
+	}
+
+	reconcileLog.Info("successfully analyzed and stored alert data",
+		"alertcollector", alertCollector.Name,
+		"resultSize", len(analysisResult))
+
+	return nil
+}
+
+// callTool calls a tool on the kagent-tool-server using MCP protocol
+func (a *kagentReconciler) callTool(ctx context.Context, toolName string, params map[string]interface{}) (string, error) {
+	reconcileLog.Info("calling tool", "toolName", toolName, "params", params)
+
+	// Get the kagent-tool-server service
+	toolServerSvc := &corev1.Service{}
+	err := a.kube.Get(ctx, types.NamespacedName{
+		Namespace: "kagent",
+		Name:      "kagent-tools",
+	}, toolServerSvc)
+	if err != nil {
+		return "", fmt.Errorf("failed to get tool server service: %w", err)
+	}
+
+	// Construct the tool server URL for MCP
+	toolServerURL := fmt.Sprintf("http://%s.%s.svc.cluster.local:8084/mcp", toolServerSvc.Name, toolServerSvc.Namespace)
+
+	// Create HTTP transport for MCP
+	httpTransport, err := transport.NewStreamableHTTP(toolServerURL, transport.WithHTTPTimeout(300*time.Second))
+	if err != nil {
+		return "", fmt.Errorf("failed to create HTTP transport: %w", err)
+	}
+
+	// Create MCP client
+	mcpClient := mcp_client.NewClient(httpTransport)
+
+	// Start the client
+	startCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	if err := mcpClient.Start(startCtx); err != nil {
+		return "", fmt.Errorf("failed to start MCP client: %w", err)
+	}
+
+	// Initialize the client
+	initRequest := mcp.InitializeRequest{}
+	initRequest.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+	initRequest.Params.ClientInfo = mcp.Implementation{
+		Name:    "kagent-controller",
+		Version: "1.0.0",
+	}
+	initRequest.Params.Capabilities = mcp.ClientCapabilities{}
+
+	_, err = mcpClient.Initialize(ctx, initRequest)
+	if err != nil {
+		return "", fmt.Errorf("failed to initialize MCP client: %w", err)
+	}
+
+	// Convert params to MCP arguments
+	arguments := make(map[string]interface{})
+	for key, value := range params {
+		arguments[key] = value
+	}
+
+	// Call the tool
+	request := mcp.CallToolRequest{
+		Params: mcp.CallToolParams{
+			Name:      toolName,
+			Arguments: arguments,
+		},
+	}
+
+	result, err := mcpClient.CallTool(ctx, request)
+	if err != nil {
+		return "", fmt.Errorf("failed to call tool %s: %w", toolName, err)
+	}
+
+	if result.IsError {
+		return "", fmt.Errorf("tool %s returned error: %s", toolName, result.Content)
+	}
+
+	// Convert MCP result to string
+	var content string
+	if len(result.Content) > 0 {
+		if textContent, ok := mcp.AsTextContent(result.Content[0]); ok {
+			content = textContent.Text
+		}
+	}
+
+	reconcileLog.Info("tool call successful", "toolName", toolName, "responseSize", len(content))
+	return content, nil
+}
+
+func (a *kagentReconciler) reconcileAlertCollectorStatus(ctx context.Context, alertCollector *v1alpha1.AlertCollector, err error) error {
+	var (
+		status  metav1.ConditionStatus
+		message string
+		reason  string
+	)
+
+	if err != nil {
+		status = metav1.ConditionFalse
+		message = err.Error()
+		reason = "AlertCollectorReconcileFailed"
+		alertCollector.Status.Phase = "Failed"
+		reconcileLog.Error(err, "failed to reconcile alert collector", "alertcollector", utils.GetObjectRef(alertCollector))
+	} else {
+		status = metav1.ConditionTrue
+		reason = "AlertCollectorReconciled"
+	}
+
+	conditionChanged := meta.SetStatusCondition(&alertCollector.Status.Conditions, metav1.Condition{
+		Type:               "Ready",
+		Status:             status,
+		LastTransitionTime: metav1.Now(),
+		Reason:             reason,
+		Message:            message,
+	})
+
+	if conditionChanged || alertCollector.Status.ObservedGeneration != alertCollector.Generation {
+		alertCollector.Status.ObservedGeneration = alertCollector.Generation
+		if err := a.kube.Status().Update(ctx, alertCollector); err != nil {
+			return fmt.Errorf("failed to update alert collector status: %v", err)
+		}
+	}
+
+	return nil
 }

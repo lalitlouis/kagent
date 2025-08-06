@@ -1,7 +1,7 @@
 # Image configuration
-DOCKER_REGISTRY ?= ghcr.io
+DOCKER_REGISTRY ?= lr1-bd-harbor-registry.mip.storage.hpecorp.net/develop
 BASE_IMAGE_REGISTRY ?= cgr.dev
-DOCKER_REPO ?= kagent-dev/kagent
+DOCKER_REPO ?= kagent
 HELM_REPO ?= oci://ghcr.io/kagent-dev
 HELM_DIST_FOLDER ?= dist
 
@@ -18,13 +18,12 @@ BUILDX_NO_DEFAULT_ATTESTATIONS=1
 BUILDX_BUILDER_NAME ?= kagent-builder-$(BUILDKIT_VERSION)
 
 DOCKER_BUILDER ?= docker buildx
-DOCKER_BUILD_ARGS ?= --builder $(BUILDX_BUILDER_NAME) --pull --load --platform linux/$(LOCALARCH)
+DOCKER_BUILD_ARGS ?= --builder $(BUILDX_BUILDER_NAME) --pull --load --platform linux/amd64
 KIND_CLUSTER_NAME ?= kagent
 
 CONTROLLER_IMAGE_NAME ?= controller
 UI_IMAGE_NAME ?= ui
 APP_IMAGE_NAME ?= app
-
 CONTROLLER_IMAGE_TAG ?= $(VERSION)
 UI_IMAGE_TAG ?= $(VERSION)
 APP_IMAGE_TAG ?= $(VERSION)
@@ -34,7 +33,7 @@ UI_IMG ?= $(DOCKER_REGISTRY)/$(DOCKER_REPO)/$(UI_IMAGE_NAME):$(UI_IMAGE_TAG)
 APP_IMG ?= $(DOCKER_REGISTRY)/$(DOCKER_REPO)/$(APP_IMAGE_NAME):$(APP_IMAGE_TAG)
 
 # Retagged image variables for kind loading; the Helm chart uses these
-RETAGGED_DOCKER_REGISTRY = cr.kagent.dev
+RETAGGED_DOCKER_REGISTRY = lr1-bd-harbor-registry.mip.storage.hpecorp.net/develop
 RETAGGED_CONTROLLER_IMG = $(RETAGGED_DOCKER_REGISTRY)/$(DOCKER_REPO)/$(CONTROLLER_IMAGE_NAME):$(CONTROLLER_IMAGE_TAG)
 RETAGGED_UI_IMG = $(RETAGGED_DOCKER_REGISTRY)/$(DOCKER_REPO)/$(UI_IMAGE_NAME):$(UI_IMAGE_TAG)
 RETAGGED_APP_IMG = $(RETAGGED_DOCKER_REGISTRY)/$(DOCKER_REPO)/$(APP_IMAGE_NAME):$(APP_IMAGE_TAG)
@@ -93,7 +92,7 @@ buildx-create:
 	docker buildx create --name $(BUILDX_BUILDER_NAME) --platform linux/amd64,linux/arm64 --driver docker-container --use || true
 
 .PHONY: build-all  # for test purpose build all but output to /dev/null
-build-all: BUILD_ARGS ?= --progress=plain --builder $(BUILDX_BUILDER_NAME) --platform linux/amd64,linux/arm64 --output type=tar,dest=/dev/null
+build-all: BUILD_ARGS ?= --progress=plain --builder $(BUILDX_BUILDER_NAME) --platform linux/amd64 --output type=tar,dest=/dev/null
 build-all: buildx-create
 	$(DOCKER_BUILDER) build $(BUILD_ARGS) $(TOOLS_IMAGE_BUILD_ARGS) -f go/Dockerfile     ./go
 	$(DOCKER_BUILDER) build $(BUILD_ARGS) $(TOOLS_IMAGE_BUILD_ARGS) -f ui/Dockerfile     ./ui
@@ -270,6 +269,38 @@ helm-install-provider: helm-version check-openai-key
 		--set controller.image.tag=$(CONTROLLER_IMAGE_TAG) \
 		--set controller.service.type=LoadBalancer \
 		--set engine.image.registry=$(RETAGGED_DOCKER_REGISTRY) \
+		--set engine.image.tag=$(APP_IMAGE_TAG) \
+		--set providers.openAI.apiKey=$(OPENAI_API_KEY) \
+		--set providers.azureOpenAI.apiKey=$(AZUREOPENAI_API_KEY) \
+		--set providers.anthropic.apiKey=$(ANTHROPIC_API_KEY) \
+		--set providers.default=$(KAGENT_DEFAULT_MODEL_PROVIDER) \
+		--set querydoc.openai.apiKey=$(OPENAI_API_KEY) \
+		$(KAGENT_HELM_EXTRA_ARGS)
+
+.PHONY: helm-install-provider-local
+helm-install-provider-local: helm-version check-openai-key
+	helm $(HELM_ACTION) kagent-crds helm/kagent-crds \
+		--namespace kagent \
+		--create-namespace \
+		--history-max 2    \
+		--timeout 5m 			\
+		--wait
+	helm $(HELM_ACTION) kagent helm/kagent \
+		--namespace kagent \
+		--create-namespace \
+		--history-max 2    \
+		--timeout 5m       \
+		--wait \
+		--set ui.service.type=LoadBalancer \
+		--set ui.image.registry=$(DOCKER_REGISTRY) \
+		--set ui.image.repository=$(DOCKER_REPO)/$(UI_IMAGE_NAME) \
+		--set ui.image.tag=$(UI_IMAGE_TAG) \
+		--set controller.image.registry=$(DOCKER_REGISTRY) \
+		--set controller.image.repository=$(DOCKER_REPO)/$(CONTROLLER_IMAGE_NAME) \
+		--set controller.image.tag=$(CONTROLLER_IMAGE_TAG) \
+		--set controller.service.type=LoadBalancer \
+		--set engine.image.registry=$(DOCKER_REGISTRY) \
+		--set engine.image.repository=$(DOCKER_REPO)/$(APP_IMAGE_NAME) \
 		--set engine.image.tag=$(APP_IMAGE_TAG) \
 		--set providers.openAI.apiKey=$(OPENAI_API_KEY) \
 		--set providers.azureOpenAI.apiKey=$(AZUREOPENAI_API_KEY) \

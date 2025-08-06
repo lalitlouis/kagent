@@ -13,6 +13,7 @@ rules:
   - teams
   - toolservers
   - memories
+  - alertcollectors
   verbs:
   - get
   - list
@@ -25,6 +26,7 @@ rules:
   - teams/status
   - toolservers/status
   - memories/status
+  - alertcollectors/status
   verbs:
   - get
   - patch
@@ -37,6 +39,19 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - ""
+  resources:
+  - persistentvolumeclaims
+  - configmaps
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
 - apiGroups:
   - "apps"
   resources:
@@ -94,11 +109,23 @@ rules:
   - teams
   - toolservers
   - memories
+  - alertcollectors
   verbs:
   - create
   - update
   - patch
   - delete
+- apiGroups:
+  - kagent.dev
+  resources:
+  - agents/finalizers
+  - modelconfigs/finalizers
+  - teams/finalizers
+  - toolservers/finalizers
+  - memories/finalizers
+  - alertcollectors/finalizers
+  verbs:
+  - update
 - apiGroups:
   - ""
   resources:

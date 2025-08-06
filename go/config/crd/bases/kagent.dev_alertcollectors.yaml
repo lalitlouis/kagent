@@ -1,0 +1,316 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.1
+  name: alertcollectors.kagent.dev
+spec:
+  group: kagent.dev
+  names:
+    kind: AlertCollector
+    listKind: AlertCollectorList
+    plural: alertcollectors
+    singular: alertcollector
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.targetService
+      name: Target Service
+      type: string
+    - jsonPath: .spec.alertType
+      name: Alert Type
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.collectionCount
+      name: Collection Count
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: AlertCollector is the Schema for the alertcollectors API
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: AlertCollectorSpec defines the desired state of AlertCollector
+            properties:
+              alertType:
+                description: Type of alert to collect (pod, service, deployment, etc.)
+                enum:
+                - Pod
+                - Service
+                - Deployment
+                - StatefulSet
+                - DaemonSet
+                type: string
+              analysisConfig:
+                description: Configuration for LLM analysis
+                properties:
+                  includeRemediation:
+                    description: Whether to include remediation suggestions
+                    type: boolean
+                  includeRootCause:
+                    description: Whether to include root cause analysis
+                    type: boolean
+                  modelConfig:
+                    description: Model configuration reference
+                    type: string
+                  promptTemplate:
+                    description: Analysis prompt template
+                    type: string
+                type: object
+              collectionConfig:
+                description: Configuration for data collection
+                properties:
+                  collectEvents:
+                    description: Whether to collect events
+                    type: boolean
+                  collectLogs:
+                    description: Whether to collect logs
+                    type: boolean
+                  collectMetrics:
+                    description: Whether to collect resource metrics
+                    type: boolean
+                  customCommands:
+                    description: Commands to run for data collection
+                    items:
+                      type: string
+                    type: array
+                  maxLogLines:
+                    description: Maximum number of log lines to collect
+                    format: int32
+                    type: integer
+                  timeWindow:
+                    description: Time window for data collection (e.g., "5m", "1h")
+                    type: string
+                type: object
+              enableRemediation:
+                description: Whether to enable automatic remediation
+                type: boolean
+              selector:
+                additionalProperties:
+                  type: string
+                description: Labels to match for the target resource
+                type: object
+              storageConfig:
+                description: Storage configuration for collected data
+                properties:
+                  pvcName:
+                    description: PVC name for storing collected data
+                    type: string
+                  retentionPeriod:
+                    description: Retention period for collected data
+                    type: string
+                  storageClass:
+                    description: Storage class for dynamic provisioning
+                    type: string
+                  storageSize:
+                    description: Storage size (e.g., "1Gi", "10Gi")
+                    type: string
+                type: object
+              targetNamespace:
+                description: Namespace where the target service is running
+                type: string
+              targetService:
+                description: Target resource to monitor (e.g., "spire", "nginx", etc.)
+                minLength: 1
+                type: string
+              triggers:
+                description: Triggers that activate the alert collector
+                items:
+                  description: Trigger defines when to activate the alert collector
+                  properties:
+                    customCondition:
+                      description: Custom condition (for Custom trigger type)
+                      type: string
+                    duration:
+                      description: Duration the condition must persist
+                      type: string
+                    threshold:
+                      description: Threshold for resource-based triggers
+                      type: string
+                    type:
+                      description: Type of trigger
+                      enum:
+                      - PodCrash
+                      - ServiceUnavailable
+                      - HighCPU
+                      - HighMemory
+                      - Custom
+                      type: string
+                  required:
+                  - type
+                  type: object
+                type: array
+            required:
+            - alertType
+            - analysisConfig
+            - collectionConfig
+            - storageConfig
+            - targetService
+            - triggers
+            type: object
+          status:
+            description: AlertCollectorStatus defines the observed state of AlertCollector
+            properties:
+              analysisResults:
+                description: Analysis results
+                items:
+                  description: AnalysisResult represents a single analysis result
+                  properties:
+                    dataReference:
+                      description: Collected data reference
+                      type: string
+                    remediation:
+                      description: Remediation suggestions
+                      type: string
+                    rootCause:
+                      description: Root cause analysis
+                      type: string
+                    severity:
+                      description: Severity level
+                      enum:
+                      - Low
+                      - Medium
+                      - High
+                      - Critical
+                      type: string
+                    summary:
+                      description: Analysis summary
+                      type: string
+                    timestamp:
+                      description: Timestamp of the analysis
+                      format: date-time
+                      type: string
+                  required:
+                  - severity
+                  - summary
+                  - timestamp
+                  type: object
+                type: array
+              collectionCount:
+                description: Collection count
+                format: int32
+                type: integer
+              conditions:
+                description: Conditions array
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              lastCollectionTime:
+                description: Last collection timestamp
+                format: date-time
+                type: string
+              observedGeneration:
+                description: Observed generation
+                format: int64
+                type: integer
+              phase:
+                description: Current phase of the alert collector
+                enum:
+                - Pending
+                - Collecting
+                - Analyzing
+                - Completed
+                - Failed
+                type: string
+              storageInfo:
+                description: Storage information
+                properties:
+                  availableStorage:
+                    description: Available storage
+                    type: string
+                  dataSize:
+                    description: Data size
+                    type: string
+                  pvcStatus:
+                    description: PVC status
+                    type: string
+                required:
+                - availableStorage
+                - dataSize
+                - pvcStatus
+                type: object
+            required:
+            - collectionCount
+            - observedGeneration
+            - phase
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
